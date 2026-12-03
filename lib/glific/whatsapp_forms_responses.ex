@@ -287,8 +287,10 @@ defmodule Glific.WhatsappFormsResponses do
 
   This runs in the async worker after the media has been uploaded to GCS. It finds
   every active flow context for the contact and updates any result entry that holds
-  a media field (e.g. `photos`) with the comma-joined gcs_url(s). Fields whose upload
-  failed are skipped, so the flow keeps the original value rather than a bad URL.
+  a media field (e.g. `photos`) with the comma-joined gcs_url(s). When the response
+  has exactly one media field, it also gets numbered `photo_url_N` values and
+  `photo_count`. Fields whose upload failed are skipped, so the flow keeps the
+  original value rather than a bad URL.
   """
   @spec inject_media_into_flow_results(map()) :: :ok
   def inject_media_into_flow_results(payload) do
@@ -310,17 +312,27 @@ defmodule Glific.WhatsappFormsResponses do
     end
   end
 
-  # Builds %{field => "gcs_url1, gcs_url2"} only for media fields where EVERY item
-  # uploaded successfully. A partial failure omits the field entirely, so the flow
-  # keeps its original value rather than a mixed "url, {json}" string.
+  # Builds media-field URL values only when EVERY item has a binary gcs_url. A partial
+  # failure omits the field entirely, so the flow keeps its original values.
   @spec media_field_values(map()) :: map()
   defp media_field_values(raw_response) when is_map(raw_response) do
+    single_media_field? =
+      Enum.count(raw_response, fn {_key, value} -> media_list?(value) end) == 1
+
     raw_response
     |> Enum.filter(fn {_key, value} ->
-      media_list?(value) and Enum.all?(value, &Map.has_key?(&1, "gcs_url"))
+      media_list?(value) and
+        Enum.all?(value, fn
+          %{"gcs_url" => gcs_url} -> is_binary(gcs_url)
+          _ -> false
+        end)
     end)
     |> Map.new(fn {key, value} ->
-      {key, Enum.map_join(value, ", ", & &1["gcs_url"])}
+      {key,
+       %{
+         joined: Enum.map_join(value, ", ", & &1["gcs_url"]),
+         urls: if(single_media_field?, do: Enum.map(value, & &1["gcs_url"]))
+       }}
     end)
   end
 
@@ -331,14 +343,36 @@ defmodule Glific.WhatsappFormsResponses do
       results
       |> Enum.filter(fn {_key, value} -> is_map(value) end)
       |> Enum.reduce(%{}, fn {result_key, result_map}, acc ->
-        overlap = Map.take(media_values, Map.keys(result_map))
-        if overlap == %{}, do: acc, else: Map.put(acc, result_key, Map.merge(result_map, overlap))
+        result_updates =
+          Enum.reduce(media_values, %{}, fn {field, media_value}, result_acc ->
+            if Map.has_key?(result_map, field) do
+              Map.merge(result_acc, media_result_updates(field, media_value))
+            else
+              result_acc
+            end
+          end)
+
+        if result_updates == %{},
+          do: acc,
+          else: Map.put(acc, result_key, Map.merge(result_map, result_updates))
       end)
 
     if updates != %{}, do: FlowContext.update_results(context, updates)
   end
 
   defp merge_media_into_results(_context, _media_values), do: :ok
+
+  @spec media_result_updates(String.t(), map()) :: map()
+  defp media_result_updates(field, %{joined: joined, urls: nil}), do: %{field => joined}
+
+  defp media_result_updates(field, %{joined: joined, urls: urls}) do
+    numbered_urls =
+      urls
+      |> Enum.with_index(1)
+      |> Map.new(fn {url, index} -> {"photo_url_#{index}", url} end)
+
+    Map.merge(%{field => joined, "photo_count" => length(urls)}, numbered_urls)
+  end
 
   @spec prepare_row_from_headers(map(), String.t()) ::
           {:ok, list(String.t())} | {:error, any()}

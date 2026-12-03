@@ -96,6 +96,15 @@ end
   window fires, AppSignal detects the missing start+finish heartbeat and alerts. See
   `MinuteWorker` stats branch (`"glific_stats_hourly"`) as the canonical example.
 
+### WhatsApp form media in flow results
+
+After the WhatsApp form worker finishes its asynchronous media upload, an existing wait node is
+still required before reading the active flow result. A result map that already holds a media
+field is updated with that field's comma-joined GCS URLs. `photo_url_1` through `photo_url_N`
+and `photo_count` are written only when the response has exactly one media field. With several
+media fields, only the joined string is written for each field. A media field is left unchanged
+if any item lacks a binary `gcs_url`.
+
 ## Error handling & logging
 
 - Use `with ... <- ... do ... end` (+ optional `else`) for multi-step flows. Let the happy

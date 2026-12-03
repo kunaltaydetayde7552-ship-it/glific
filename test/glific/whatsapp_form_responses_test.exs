@@ -837,7 +837,7 @@ defmodule Glific.WhatsappFormResponsesTest do
       "gcs_url" => "https://gcs.test/x.jpg"
     }
 
-    test "injects the gcs_url into the contact's active flow result variable" do
+    test "injects the joined and numbered gcs_urls into the contact's active flow result" do
       flow_context =
         Fixtures.flow_context_fixture(%{
           results: %{
@@ -856,8 +856,73 @@ defmodule Glific.WhatsappFormResponsesTest do
       updated_context = Repo.get(FlowContext, flow_context.id)
       # the photos variable is upgraded to the gcs_url
       assert updated_context.results["orientation"]["photos"] == "https://gcs.test/x.jpg"
+      assert updated_context.results["orientation"]["photo_url_1"] == "https://gcs.test/x.jpg"
+      assert updated_context.results["orientation"]["photo_count"] == 1
       # other result fields are untouched
       assert updated_context.results["orientation"]["students_attended"] == "115"
+    end
+
+    test "injects multiple gcs_urls in the original media order" do
+      flow_context =
+        Fixtures.flow_context_fixture(%{
+          results: %{
+            "orientation" => %{"photos" => "original", "students_attended" => "115"}
+          }
+        })
+
+      payload = %{
+        "contact_id" => flow_context.contact_id,
+        "raw_response" => %{
+          "photos" => [
+            @uploaded_photo,
+            Map.merge(@uploaded_photo, %{
+              "id" => 2,
+              "file_name" => "y.jpg",
+              "gcs_url" => "https://gcs.test/y.jpg"
+            })
+          ]
+        }
+      }
+
+      assert :ok = WhatsappFormsResponses.inject_media_into_flow_results(payload)
+
+      updated_context = Repo.get(FlowContext, flow_context.id)
+      orientation = updated_context.results["orientation"]
+      assert orientation["photos"] == "https://gcs.test/x.jpg, https://gcs.test/y.jpg"
+      assert orientation["photo_url_1"] == "https://gcs.test/x.jpg"
+      assert orientation["photo_url_2"] == "https://gcs.test/y.jpg"
+      assert orientation["photo_count"] == 2
+      assert orientation["students_attended"] == "115"
+    end
+
+    test "keeps only the joined values when the response has several media fields" do
+      flow_context =
+        Fixtures.flow_context_fixture(%{
+          results: %{"orientation" => %{"photos" => "original", "documents" => "original"}}
+        })
+
+      payload = %{
+        "contact_id" => flow_context.contact_id,
+        "raw_response" => %{
+          "photos" => [@uploaded_photo],
+          "documents" => [
+            Map.merge(@uploaded_photo, %{
+              "id" => 2,
+              "file_name" => "y.pdf",
+              "mime_type" => "application/pdf",
+              "gcs_url" => "https://gcs.test/y.pdf"
+            })
+          ]
+        }
+      }
+
+      assert :ok = WhatsappFormsResponses.inject_media_into_flow_results(payload)
+
+      orientation = Repo.get(FlowContext, flow_context.id).results["orientation"]
+      assert orientation["photos"] == "https://gcs.test/x.jpg"
+      assert orientation["documents"] == "https://gcs.test/y.pdf"
+      refute Map.has_key?(orientation, "photo_url_1")
+      refute Map.has_key?(orientation, "photo_count")
     end
 
     test "is a no-op (returns :ok) when the contact has no active flow context" do
@@ -900,7 +965,13 @@ defmodule Glific.WhatsappFormResponsesTest do
     test "leaves the result untouched when only some media uploads succeeded (partial failure)" do
       flow_context =
         Fixtures.flow_context_fixture(%{
-          results: %{"orientation" => %{"photos" => "{\"id\":1}"}}
+          results: %{
+            "orientation" => %{
+              "photos" => "{\"id\":1}",
+              "photo_url_1" => "https://gcs.test/old.jpg",
+              "photo_count" => 1
+            }
+          }
         })
 
       payload = %{
@@ -924,6 +995,9 @@ defmodule Glific.WhatsappFormResponsesTest do
       # all-or-nothing: photos is left as the original value, not a mixed "url, {json}"
       updated_context = Repo.get(FlowContext, flow_context.id)
       assert updated_context.results["orientation"]["photos"] == "{\"id\":1}"
+      assert updated_context.results["orientation"]["photo_url_1"] == "https://gcs.test/old.jpg"
+
+      assert updated_context.results["orientation"]["photo_count"] == 1
     end
   end
 
