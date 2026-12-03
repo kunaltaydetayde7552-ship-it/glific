@@ -99,12 +99,11 @@ end
 ### WhatsApp form media in flow results
 
 After the WhatsApp form worker finishes its asynchronous media upload, an existing wait node is
-still required before reading the active flow result. For a result entry containing a `photos`
-field, use `@results.<name>.photos` for the backward-compatible comma-joined URL string,
-`@results.<name>.photo_url_1` through `@results.<name>.photo_url_N` for individual URLs in input
-order, and `@results.<name>.photo_count` for the integer number of uploaded photos. The worker
-updates only result maps that already contain the original media field, and skips the whole
-media-field update if any item lacks a binary `gcs_url`.
+still required before reading the active flow result. A result map that already holds a media
+field is updated with that field's comma-joined GCS URLs. `photo_url_1` through `photo_url_N`
+and `photo_count` are written only when the response has exactly one media field. With several
+media fields, only the joined string is written for each field. A media field is left unchanged
+if any item lacks a binary `gcs_url`.
 
 ## Error handling & logging
 

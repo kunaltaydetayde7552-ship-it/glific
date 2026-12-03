@@ -315,6 +315,9 @@ defmodule Glific.WhatsappFormsResponses do
   # failure omits the field entirely, so the flow keeps its original values.
   @spec media_field_values(map()) :: map()
   defp media_field_values(raw_response) when is_map(raw_response) do
+    single_media_field? =
+      Enum.count(raw_response, fn {_key, value} -> media_list?(value) end) == 1
+
     raw_response
     |> Enum.filter(fn {_key, value} ->
       media_list?(value) and
@@ -327,7 +330,7 @@ defmodule Glific.WhatsappFormsResponses do
       {key,
        %{
          joined: Enum.map_join(value, ", ", & &1["gcs_url"]),
-         urls: Enum.map(value, & &1["gcs_url"])
+         urls: if(single_media_field?, do: Enum.map(value, & &1["gcs_url"]))
        }}
     end)
   end
@@ -359,6 +362,8 @@ defmodule Glific.WhatsappFormsResponses do
   defp merge_media_into_results(_context, _media_values), do: :ok
 
   @spec media_result_updates(String.t(), map()) :: map()
+  defp media_result_updates(field, %{joined: joined, urls: nil}), do: %{field => joined}
+
   defp media_result_updates(field, %{joined: joined, urls: urls}) do
     numbered_urls =
       urls

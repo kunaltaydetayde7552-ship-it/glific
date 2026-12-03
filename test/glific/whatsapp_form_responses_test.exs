@@ -895,6 +895,36 @@ defmodule Glific.WhatsappFormResponsesTest do
       assert orientation["students_attended"] == "115"
     end
 
+    test "keeps only the joined values when the response has several media fields" do
+      flow_context =
+        Fixtures.flow_context_fixture(%{
+          results: %{"orientation" => %{"photos" => "original", "documents" => "original"}}
+        })
+
+      payload = %{
+        "contact_id" => flow_context.contact_id,
+        "raw_response" => %{
+          "photos" => [@uploaded_photo],
+          "documents" => [
+            Map.merge(@uploaded_photo, %{
+              "id" => 2,
+              "file_name" => "y.pdf",
+              "mime_type" => "application/pdf",
+              "gcs_url" => "https://gcs.test/y.pdf"
+            })
+          ]
+        }
+      }
+
+      assert :ok = WhatsappFormsResponses.inject_media_into_flow_results(payload)
+
+      orientation = Repo.get(FlowContext, flow_context.id).results["orientation"]
+      assert orientation["photos"] == "https://gcs.test/x.jpg"
+      assert orientation["documents"] == "https://gcs.test/y.pdf"
+      refute Map.has_key?(orientation, "photo_url_1")
+      refute Map.has_key?(orientation, "photo_count")
+    end
+
     test "is a no-op (returns :ok) when the contact has no active flow context" do
       contact = Fixtures.contact_fixture()
 
